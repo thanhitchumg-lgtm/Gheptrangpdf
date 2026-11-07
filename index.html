@@ -92,6 +92,14 @@ button:disabled{opacity:.45;cursor:default}
 .opt{display:flex;gap:10px;align-items:flex-start;padding:0 14px 14px;font-size:13.5px;color:var(--muted);cursor:pointer}
 .opt input{margin-top:3px;width:17px;height:17px;flex:none;accent-color:var(--a)}
 .copy{text-align:center;color:var(--muted);font-size:13px;padding-block:4px 6px}
+.done-box{padding:20px;gap:10px;width:min(440px,100%)}
+.done-box h2{margin:0;font-size:19px}
+.dinfo{margin:0;color:var(--muted);font-size:13.5px;font-family:var(--f-mono);word-break:break-all}
+.dbtns{display:flex;flex-direction:column;gap:8px}
+.dbtns button{min-height:46px;font-size:16px}
+.dhelp{margin:0;font-size:13.5px;color:var(--muted)}
+.dhelp b{color:var(--ink);font-weight:600}
+.warn{background:var(--a-soft);color:var(--a-ink);border-radius:10px;padding:10px 14px;font-size:14px;margin:0}
 .sample{display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:14px}
 @media (prefers-reduced-motion:reduce){.tile.flash{animation:none}}
 </style>
@@ -101,6 +109,7 @@ button:disabled{opacity:.45;cursor:default}
     <h1>Ghép trang PDF</h1>
     <p class="lead">Chọn 2 file PDF, rồi bấm vào các trang theo đúng thứ tự bạn muốn. Mỗi lần bấm, trang đó được thêm vào cuối file mới. File được xử lý ngay trên máy, không gửi lên đâu cả.</p>
   </header>
+  <p class="warn" id="inApp" hidden>Bạn đang mở trang trong Zalo, Facebook hoặc Messenger, nơi thường không lưu được file. Bấm nút <b>⋮</b> hoặc <b>…</b> ở góc trên, chọn <b>Mở bằng trình duyệt</b> (Chrome hoặc Safari) rồi dùng tiếp.</p>
   <div class="sample" id="sampleRow">
     <span>Chưa có file trong tay?</span>
     <button id="sampleBtn">Dùng thử 2 file mẫu</button>
@@ -152,6 +161,19 @@ button:disabled{opacity:.45;cursor:default}
 </div>
 
 <div class="toast" id="toast" hidden></div>
+<div class="modal" id="done" hidden>
+  <div class="modal-box done-box" role="dialog" aria-modal="true" aria-labelledby="dTitle">
+    <h2 id="dTitle">File mới đã tạo xong</h2>
+    <p id="dInfo" class="dinfo"></p>
+    <div class="dbtns">
+      <button id="dShare" class="primary">Lưu / Chia sẻ</button>
+      <button id="dDown">Tải về</button>
+      <button id="dOpen">Mở để xem</button>
+      <button id="dClose" class="ghost">Đóng</button>
+    </div>
+    <p id="dHelp" class="dhelp">Trên iPhone: bấm <b>Lưu / Chia sẻ</b> rồi chọn <b>Lưu vào Tệp</b>. Trên Android: bấm <b>Tải về</b>, file nằm trong thư mục Download, hoặc bấm <b>Lưu / Chia sẻ</b> để gửi qua Zalo, Drive.</p>
+  </div>
+</div>
 <div class="modal" id="modal" hidden>
   <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="mTitle">
     <div class="view"><canvas id="mCanvas"></canvas></div>
@@ -358,19 +380,48 @@ async function buildPdf(progress){
   }
   return out.save();
 }
+let done=null,dlCap;
+async function getDl(){
+  if(dlCap!==undefined)return dlCap;
+  dlCap=null;
+  if(window.claude&&typeof window.claude.use==="function"){try{dlCap=await window.claude.use("downloads")}catch(e){dlCap=null}}
+  return dlCap;
+}
 async function saveFile(bytes,filename){
   const blob=new Blob([bytes],{type:"application/pdf"});
-  if(window.claude&&typeof window.claude.use==="function"){
-    const dl=await window.claude.use("downloads");
-    if(dl){
-      try{await dl.save({filename,data:blob});toast("Đã lưu "+filename)}
-      catch(e){toast(e&&e.code==="declined"?"Bạn đã hủy lưu file":"Không lưu được file ở đây. Thử lại sau.")}
-      return;
-    }
-  }
-  const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),10000);toast("Đã tạo "+filename);
+  if(done&&done.url)URL.revokeObjectURL(done.url);
+  done={blob,filename,url:URL.createObjectURL(blob)};
+  const dl=await getDl();
+  let canShare=false;
+  try{canShare=!!(navigator.canShare&&navigator.canShare({files:[new File([blob],filename,{type:"application/pdf"})]}))}catch(e){}
+  $("dShare").hidden=!(canShare||dl);
+  $("dShare").textContent=dl?"Lưu file về máy":"Lưu / Chia sẻ";
+  $("dDown").hidden=!!dl;$("dOpen").hidden=!!dl;
+  const size=blob.size<1048576?Math.max(1,Math.round(blob.size/1024))+" KB":(blob.size/1048576).toFixed(1)+" MB";
+  $("dInfo").textContent=filename+" · "+sel.length+" trang · "+size;
+  $("dHelp").hidden=!!dl;
+  $("dHelp").innerHTML=canShare
+    ?"Trên iPhone: bấm <b>Lưu / Chia sẻ</b> rồi chọn <b>Lưu vào Tệp</b>. Trên Android: bấm <b>Tải về</b>, file nằm trong thư mục Download, hoặc bấm <b>Lưu / Chia sẻ</b> để gửi qua Zalo, Drive."
+    :"Bấm <b>Tải về</b> để lưu file vào thư mục Download. Nếu file chỉ mở ra để xem, hãy mở trang này bằng Chrome hoặc Safari rồi tạo lại.";
+  $("done").hidden=false;$(dl||canShare?"dShare":"dDown").focus();
 }
+$("dShare").onclick=async()=>{
+  if(!done)return;
+  const dl=await getDl();
+  if(dl){
+    try{await dl.save({filename:done.filename,data:done.blob});toast("Đã lưu "+done.filename);$("done").hidden=true}
+    catch(e){toast(e&&e.code==="declined"?"Bạn đã hủy lưu file":"Không lưu được file ở đây. Thử lại sau.")}
+    return;
+  }
+  try{await navigator.share({files:[new File([done.blob],done.filename,{type:"application/pdf"})],title:done.filename})}
+  catch(e){if(e&&e.name!=="AbortError")toast("Không mở được bảng chia sẻ. Dùng nút Tải về.")}
+};
+$("dDown").onclick=()=>{
+  if(!done)return;
+  const a=document.createElement("a");a.href=done.url;a.download=done.filename;document.body.append(a);a.click();a.remove();
+};
+$("dOpen").onclick=()=>{if(done)window.open(done.url,"_blank")};
+$("dClose").onclick=()=>{$("done").hidden=true};
 $("makeBtn").onclick=async()=>{
   if(!sel.length){toast("Chưa có trang nào để ghép");return}
   const b=$("makeBtn");b.disabled=true;const old=b.textContent;b.textContent="Đang tạo…";
@@ -402,6 +453,7 @@ $("sampleBtn").onclick=async()=>{
   await loadFile(0,a,"mau-file-1.pdf");await loadFile(1,b,"mau-file-2.pdf");
   $("sampleRow").hidden=true;toast("Đã mở 2 file mẫu. Bấm vào trang để thử");
 };
+if(/Zalo|FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\//i.test(navigator.userAgent))$("inApp").hidden=false;
 render();
 </script>
 </body></html>
